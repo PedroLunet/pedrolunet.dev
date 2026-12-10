@@ -5,6 +5,15 @@ import { env } from '$env/dynamic/private';
 
 const TURNSTILE_ACTION = 'contact';
 
+// Turnstile authorizes a hostname and all of its subdomains, so mirror that:
+// an entry like `pedrolunet.dev` also covers `www.pedrolunet.dev`.
+function isAllowedHostname(hostname: string, allowed: Set<string>) {
+	for (const entry of allowed) {
+		if (hostname === entry || hostname.endsWith(`.${entry}`)) return true;
+	}
+	return false;
+}
+
 export const actions: Actions = {
 	default: async ({ request, getClientAddress }) => {
 		const formData = await request.formData();
@@ -54,7 +63,7 @@ export const actions: Actions = {
 			verification.success !== true ||
 			verification.action !== TURNSTILE_ACTION ||
 			typeof verification.hostname !== 'string' ||
-			!expectedHostnames.has(verification.hostname)
+			!isAllowedHostname(verification.hostname, expectedHostnames)
 		) {
 			return fail(403, { error: 'Verification failed. Please try again.', values });
 		}

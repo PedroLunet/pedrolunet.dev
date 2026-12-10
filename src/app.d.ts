@@ -15,6 +15,22 @@ declare global {
 		// interface PageState {}
 		// interface Platform {}
 	}
+
+	interface Window {
+		turnstile?: {
+			render: (
+				element: HTMLElement,
+				options: {
+					sitekey: string;
+					action?: string;
+					theme?: 'light' | 'dark' | 'auto';
+					size?: 'normal' | 'compact' | 'flexible';
+				}
+			) => string;
+			reset: (widgetId?: string) => void;
+			remove: (widgetId: string) => void;
+		};
+	}
 }
 
 export {};

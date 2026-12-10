@@ -3,18 +3,67 @@ import type { Actions } from './$types';
 import { Resend } from 'resend';
 import { env } from '$env/dynamic/private';
 
+const TURNSTILE_ACTION = 'contact';
+
 export const actions: Actions = {
-	default: async ({ request }) => {
+	default: async ({ request, getClientAddress }) => {
 		const formData = await request.formData();
 		const name = formData.get('name') as string;
 		const email = formData.get('email') as string;
 		const message = formData.get('message') as string;
+		const turnstileToken = formData.get('cf-turnstile-response');
+		const values = { name, email, message };
+
+		const expectedHostnames = new Set(
+			(env.TURNSTILE_HOSTNAMES ?? '')
+				.split(',')
+				.map((hostname) => hostname.trim())
+				.filter(Boolean)
+		);
+
+		if (
+			!env.TURNSTILE_SECRET ||
+			expectedHostnames.size === 0 ||
+			typeof turnstileToken !== 'string' ||
+			turnstileToken.length === 0 ||
+			turnstileToken.length > 2048
+		) {
+			return fail(403, { error: 'Verification failed. Please try again.', values });
+		}
+
+		let verification: { success?: boolean; action?: string; hostname?: string };
+		try {
+			const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+				signal: AbortSignal.timeout(10_000),
+				body: new URLSearchParams({
+					secret: env.TURNSTILE_SECRET,
+					response: turnstileToken,
+					remoteip: getClientAddress()
+				})
+			});
+			if (!response.ok) throw new Error(`siteverify returned ${response.status}`);
+			verification = await response.json();
+		} catch (err) {
+			console.error('Turnstile verification error:', err);
+			return fail(403, { error: 'Verification failed. Please try again.', values });
+		}
+
+		if (
+			verification.success !== true ||
+			verification.action !== TURNSTILE_ACTION ||
+			typeof verification.hostname !== 'string' ||
+			!expectedHostnames.has(verification.hostname)
+		) {
+			return fail(403, { error: 'Verification failed. Please try again.', values });
+		}
 
 		if (!name || !email || !message) {
 			return fail(400, {
 				missing: true,
 				error: 'All fields are required',
-				values: { name, email, message }
+				values
 			});
 		}
 
@@ -23,13 +72,13 @@ export const actions: Actions = {
 			return fail(400, {
 				invalidEmail: true,
 				error: 'Invalid email format',
-				values: { name, email, message }
+				values
 			});
 		}
 
 		if (!env.RESEND_API_KEY) {
 			console.error('RESEND_API_KEY missing');
-			return fail(500, { error: 'Server misconfiguration', values: { name, email, message } });
+			return fail(500, { error: 'Server misconfiguration', values });
 		}
 
 		const resend = new Resend(env.RESEND_API_KEY);
@@ -52,13 +101,13 @@ export const actions: Actions = {
 
 			if (result.error) {
 				console.error('Resend Error:', result.error);
-				return fail(500, { error: 'Failed to send email', values: { name, email, message } });
+				return fail(500, { error: 'Failed to send email', values });
 			}
 
 			return { success: true };
 		} catch (err) {
 			console.error('Unexpected Error:', err);
-			return fail(500, { error: 'Internal Server Error', values: { name, email, message } });
+			return fail(500, { error: 'Internal Server Error', values });
 		}
 	}
 };

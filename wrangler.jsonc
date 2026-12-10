@@ -21,7 +21,8 @@
 		}
 	],
 	"vars": {
-		"CONTACT_EMAIL": "hello@pedrolunet.dev"
+		"CONTACT_EMAIL": "hello@pedrolunet.dev",
+		"TURNSTILE_HOSTNAMES": "pedrolunet.dev,www.pedrolunet.dev,pedrolunet.workers.dev"
 	},
 	"d1_databases": [
 		{

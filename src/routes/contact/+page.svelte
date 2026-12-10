@@ -10,10 +10,13 @@
 	import Modal from '$lib/components/modal.svelte';
 
 	const EMAIL = 'hello@pedrolunet.dev';
+	const TURNSTILE_SITEKEY = '0x4AAAAAAGpD_DwHeEnBNvCG';
 
 	let { form } = $props();
 
 	let loading = $state(false);
+	let turnstileContainer: HTMLDivElement;
+	let turnstileWidgetId: string | undefined;
 	let hours = $state('');
 	let minutes = $state('');
 	let showSuccessPopup = $state(false);
@@ -71,10 +74,39 @@
 			});
 		});
 
+		// Turnstile is rendered explicitly so each widget can be reset after a
+		// submission attempt. Tokens are single-use.
+		let disposed = false;
+		const renderTurnstile = () => {
+			if (disposed || !turnstileContainer || turnstileWidgetId) return;
+			turnstileWidgetId = window.turnstile?.render(turnstileContainer, {
+				sitekey: TURNSTILE_SITEKEY,
+				action: 'contact',
+				theme: 'auto',
+				size: 'flexible'
+			});
+		};
+
+		if (window.turnstile) {
+			renderTurnstile();
+		} else {
+			const script = document.createElement('script');
+			script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+			script.async = true;
+			script.defer = true;
+			script.addEventListener('load', renderTurnstile);
+			document.head.appendChild(script);
+		}
+
 		return () => {
+			disposed = true;
 			clearInterval(interval);
 			clearTimeout(copiedTimer);
 			ctx.revert();
+			if (turnstileWidgetId) {
+				window.turnstile?.remove(turnstileWidgetId);
+				turnstileWidgetId = undefined;
+			}
 		};
 	});
 </script>
@@ -112,11 +144,17 @@
 				loading = true;
 				return async ({ result, update }) => {
 					loading = false;
-					if (result.type === 'success') {
-						await update({ reset: true });
-						showSuccessPopup = true;
-					} else {
-						await update();
+					try {
+						if (result.type === 'success') {
+							await update({ reset: true });
+							showSuccessPopup = true;
+						} else {
+							await update();
+						}
+					} finally {
+						// Tokens are single-use, and the page stays alive with
+						// enhance, so always get a fresh one for the next attempt.
+						if (turnstileWidgetId) window.turnstile?.reset(turnstileWidgetId);
 					}
 				};
 			}}
@@ -222,6 +260,10 @@
 				>
 					Message
 				</label>
+			</div>
+
+			<div class="mt-2">
+				<div bind:this={turnstileContainer} class="min-h-[65px]"></div>
 			</div>
 
 			{#if form?.error}

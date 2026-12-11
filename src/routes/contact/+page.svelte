@@ -1031,6 +1031,9 @@
 		display: inline-block;
 		overflow: hidden;
 		vertical-align: bottom;
+		/* Give glyph overhangs room inside the roll mask without changing word width. */
+		padding-inline: 0.08em;
+		margin-inline: -0.08em;
 	}
 
 	.word {

@@ -3,6 +3,7 @@
 	import { deserialize } from '$app/forms';
 	import { cubicIn, quintOut } from 'svelte/easing';
 	import { ArrowLeft, ArrowRight, X } from '@lucide/svelte';
+	import { Spark } from 'loadsv';
 	import gsap from 'gsap';
 
 	import SEO from '$lib/components/seo.svelte';
@@ -39,7 +40,6 @@
 	let successEl = $state<HTMLHeadingElement>();
 	let questionEl = $state<HTMLHeadingElement>();
 	let fieldEl = $state<HTMLDivElement>();
-	let checkingEl = $state<HTMLHeadingElement>();
 
 	let morphing = false;
 	let stepDirection: 1 | -1 = 1;
@@ -50,6 +50,7 @@
 	// Turnstile
 	let turnstileToken = $state('');
 	let widgetId: string | undefined;
+	let challengeVisible = $state(false);
 	let turnstileLoader: Promise<void> | null = null;
 	let widgetReady: Promise<void> | null = null;
 	let widgetResolve: (() => void) | null = null;
@@ -63,7 +64,7 @@
 		status === 'sent'
 			? 'Message sent.'
 			: status === 'sending'
-				? 'Checking.'
+				? 'Sending message.'
 				: STEPS[step].prompt.replace('\n', ' ')
 	);
 
@@ -326,7 +327,14 @@
 					callback: onTurnstileToken,
 					'error-callback': failVerification,
 					'expired-callback': () => {
+						challengeVisible = false;
 						turnstileToken = '';
+					},
+					'before-interactive-callback': () => {
+						challengeVisible = true;
+					},
+					'after-interactive-callback': () => {
+						challengeVisible = true;
 					}
 				});
 
@@ -440,14 +448,9 @@
 	async function send() {
 		if (status !== 'idle' || morphing || !validateAll()) return;
 
-		morphing = true;
-		await animateOut(questionEl, fieldEl, 1);
-
 		status = 'sending';
 		error = '';
 		await tick();
-		morphing = false;
-		checkingEl?.focus();
 
 		const started = performance.now();
 
@@ -462,8 +465,8 @@
 			return;
 		}
 
-		// Let "Checking." settle before the receipt lands.
-		const remaining = 800 - (performance.now() - started);
+		// Keep the button state long enough to read.
+		const remaining = 500 - (performance.now() - started);
 		if (remaining > 0) {
 			await new Promise((resolve) => setTimeout(resolve, remaining));
 		}
@@ -483,7 +486,7 @@
 			const result = deserialize(await response.text());
 
 			if (result.type === 'success') {
-				await animateOut(checkingEl, fieldEl, 1);
+				await animateOut(questionEl, fieldEl, 1);
 
 				status = 'sent';
 				await tick();
@@ -575,6 +578,7 @@
 	}
 
 	function onTurnstileToken(token: string) {
+		challengeVisible = false;
 		turnstileToken = token;
 		clearTimeout(verificationTimer);
 		verificationResolve?.(token);
@@ -583,6 +587,7 @@
 	}
 
 	function failVerification() {
+		challengeVisible = false;
 		clearTimeout(verificationTimer);
 		verificationReject?.(new Error('verification failed'));
 		verificationResolve = null;
@@ -622,6 +627,7 @@
 		verificationResolve = null;
 		verificationReject = null;
 		turnstileToken = '';
+		challengeVisible = false;
 		clearWidgetReady();
 		if (widgetId !== undefined) window.turnstile?.reset(widgetId);
 	}
@@ -784,7 +790,7 @@
 					id="flow-label"
 					class="text-[10px] font-bold tracking-widest text-text-secondary uppercase"
 				>
-					{status === 'sent' ? 'Message sent' : status === 'sending' ? 'Checking' : 'New message'}
+					{status === 'sent' ? 'Message sent' : 'New message'}
 				</span>
 
 				<button
@@ -827,28 +833,6 @@
 							>
 								Back to contact
 							</button>
-						</div>
-					{:else if status === 'sending'}
-						<div>
-							<h2
-								class="question text-text outline-none"
-								bind:this={checkingEl}
-								tabindex="-1"
-								use:kinetic
-							>
-								{@render wordLines(['Checking.'])}
-							</h2>
-
-							<div class="mt-6 w-full" bind:this={fieldEl} use:fieldIn>
-								<div class="relative flex h-24 w-full items-center justify-center">
-									<div use:turnstileWidget class="flex w-full justify-center"></div>
-									<span class="field-line check-line absolute inset-x-0 bottom-0 h-px bg-accent"
-									></span>
-								</div>
-
-								<div class="mt-2 min-h-5"></div>
-								<div class="mt-4 h-11"></div>
-							</div>
 						</div>
 					{:else}
 						{#key step}
@@ -904,6 +888,7 @@
 												enterkeyhint="send"
 												bind:this={emailInput}
 												bind:value={email}
+												readonly={status === 'sending'}
 												aria-labelledby="flow-question"
 												aria-invalid={error ? true : undefined}
 												aria-describedby={error ? 'step-error' : undefined}
@@ -915,12 +900,17 @@
 
 										<span
 											class="field-line absolute inset-x-0 bottom-0 h-px bg-text/15 transition-colors duration-150 group-focus-within:bg-accent"
+											class:bg-accent={status === 'sending'}
 										></span>
 									</div>
 
 									<div class="mt-2 min-h-5">
 										{#if error}
-											<p id="step-error" role="alert" class="text-xs font-light text-red-400">
+											<p
+												id="step-error"
+												role="alert"
+												class="step-error text-xs font-light text-red-400"
+											>
 												{error}
 											</p>
 										{/if}
@@ -932,24 +922,58 @@
 												type="button"
 												onclick={goBack}
 												aria-label="Back"
-												class="-ml-2 flex h-11 w-11 cursor-pointer items-center justify-center text-text-secondary transition-colors hover:text-text focus-visible:text-accent active:scale-95"
+												inert={status === 'sending'}
+												class="-ml-2 flex h-11 w-11 cursor-pointer items-center justify-center text-text-secondary transition-[opacity,transform] duration-150 hover:text-text focus-visible:text-accent active:scale-95"
+												class:pointer-events-none={status === 'sending'}
+												class:opacity-0={status === 'sending'}
 											>
 												<ArrowLeft size={16} />
 											</button>
 										{/if}
 
-										<button
-											type="button"
-											onclick={advance}
-											aria-label={STEPS[step].action}
-											class="group ml-auto flex h-11 cursor-pointer items-center gap-3 border border-text/20 px-4 text-[10px] font-bold tracking-widest text-text uppercase transition-colors hover:border-accent hover:bg-accent hover:text-accent-fg focus-visible:border-accent"
-										>
-											<span>{STEPS[step].action}</span>
-											<ArrowRight
-												size={14}
-												class="transition-transform duration-200 group-hover:translate-x-0.5"
-											/>
-										</button>
+										<div class="relative ml-auto flex h-11 items-center">
+											<button
+												type="button"
+												onclick={advance}
+												aria-label={status === 'sending' ? 'Sending' : STEPS[step].action}
+												aria-disabled={status === 'sending'}
+												class="action-button group flex h-11 cursor-pointer items-center justify-between gap-3 border border-text/20 px-4 text-[10px] font-bold tracking-widest text-text uppercase hover:border-accent hover:bg-accent hover:text-accent-fg focus-visible:border-accent aria-disabled:cursor-wait aria-disabled:border-accent aria-disabled:bg-accent aria-disabled:text-accent-fg"
+											>
+												<span class="action-labels">
+													<span
+														class="action-label"
+														data-hidden={status === 'sending'}
+														aria-hidden={status === 'sending'}>{STEPS[step].action}</span
+													>
+													<span
+														class="action-label"
+														data-hidden={status !== 'sending'}
+														aria-hidden={status !== 'sending'}>Sending</span
+													>
+												</span>
+
+												<span class="action-icons" aria-hidden="true">
+													<span class="action-icon" data-hidden={status === 'sending'}>
+														<ArrowRight
+															size={14}
+															class="transition-transform duration-200 group-hover:translate-x-0.5"
+														/>
+													</span>
+													<span class="action-icon" data-hidden={status !== 'sending'}>
+														<Spark size={14} />
+													</span>
+												</span>
+											</button>
+
+											{#if status === 'sending'}
+												<div
+													class="challenge-layer absolute right-0 bottom-0 z-10 flex w-[300px] max-w-[calc(100vw-3rem)] justify-end"
+													data-hidden={!challengeVisible}
+												>
+													<div use:turnstileWidget class="flex w-full justify-end"></div>
+												</div>
+											{/if}
+										</div>
 									</div>
 								</div>
 							</div>
@@ -1008,17 +1032,78 @@
 		transform-origin: left;
 	}
 
-	.check-line {
-		animation: check-line 1.2s ease-in-out infinite;
+	.action-button {
+		transition:
+			color 150ms ease,
+			background-color 150ms ease,
+			border-color 150ms ease,
+			transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
 	}
 
-	@keyframes check-line {
-		0%,
-		100% {
-			opacity: 0.25;
-		}
-		50% {
-			opacity: 1;
+	.action-button:active:not([aria-disabled='true']) {
+		transform: scale(0.98);
+	}
+
+	.action-labels {
+		display: grid;
+		overflow: hidden;
+	}
+
+	.action-label {
+		grid-area: 1 / 1;
+		transition:
+			opacity 190ms cubic-bezier(0.23, 1, 0.32, 1),
+			transform 190ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.action-label[data-hidden='true'] {
+		opacity: 0;
+		transform: translateY(100%);
+	}
+
+	.action-label:first-child[data-hidden='true'] {
+		transform: translateY(-100%);
+	}
+
+	.action-icons {
+		display: grid;
+	}
+
+	.action-icon {
+		grid-area: 1 / 1;
+		display: grid;
+		place-items: center;
+		transition:
+			opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
+			transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.action-icon[data-hidden='true'] {
+		opacity: 0;
+		transform: scale(0.9);
+	}
+
+	.challenge-layer {
+		transform-origin: bottom right;
+		transition:
+			opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
+			transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.challenge-layer[data-hidden='true'] {
+		pointer-events: none;
+		opacity: 0;
+		transform: scale(0.95);
+	}
+
+	.step-error {
+		animation: error-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+	}
+
+	@keyframes error-in {
+		from {
+			opacity: 0;
+			transform: translateY(-3px);
 		}
 	}
 
@@ -1050,8 +1135,33 @@
 			animation: fade-in 160ms ease both;
 		}
 
-		.check-line {
-			animation: none;
+		.action-label {
+			transition: opacity 120ms ease;
+		}
+
+		.action-label[data-hidden='true'],
+		.action-label:first-child[data-hidden='true'] {
+			transform: none;
+		}
+
+		.action-icon {
+			transition: opacity 120ms ease;
+		}
+
+		.action-icon[data-hidden='true'] {
+			transform: none;
+		}
+
+		.challenge-layer {
+			transition: opacity 160ms ease;
+		}
+
+		.challenge-layer[data-hidden='true'] {
+			transform: none;
+		}
+
+		.step-error {
+			animation: fade-in 120ms ease both;
 		}
 	}
 </style>

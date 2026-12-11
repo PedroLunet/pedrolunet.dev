@@ -31,6 +31,8 @@ declare global {
 					'error-callback'?: () => void;
 					'expired-callback'?: () => void;
 					'timeout-callback'?: () => void;
+					'before-interactive-callback'?: () => void;
+					'after-interactive-callback'?: () => void;
 				}
 			) => string | undefined;
 			execute: (widgetId?: string) => void;

@@ -936,6 +936,7 @@
 												onclick={advance}
 												aria-label={status === 'sending' ? 'Sending' : STEPS[step].action}
 												aria-disabled={status === 'sending'}
+												data-challenge={challengeVisible}
 												class="action-button group flex h-11 w-full cursor-pointer items-center justify-between gap-3 border border-text/20 px-4 text-[10px] font-bold tracking-widest text-text uppercase hover:border-accent hover:bg-accent hover:text-accent-fg focus-visible:border-accent aria-disabled:cursor-wait aria-disabled:border-accent aria-disabled:bg-accent aria-disabled:text-accent-fg sm:w-auto"
 											>
 												<span class="action-labels">
@@ -968,12 +969,13 @@
 											</button>
 										</div>
 
-										{#if status === 'sending'}
+										{#if step === 2}
 											<div
-												class="challenge-layer absolute inset-x-0 bottom-0 z-10 flex origin-bottom justify-center sm:right-0 sm:left-auto sm:w-[300px] sm:origin-bottom-right"
+												class="challenge-layer absolute right-0 bottom-0 left-0 z-10 mx-auto flex w-[300px] origin-bottom justify-center sm:right-0 sm:left-auto sm:mx-0 sm:origin-bottom-right"
 												data-hidden={!challengeVisible}
+												inert={!challengeVisible}
 											>
-												<div use:turnstileWidget class="flex w-full justify-end"></div>
+												<div use:turnstileWidget class="w-full"></div>
 											</div>
 										{/if}
 									</div>
@@ -1036,10 +1038,23 @@
 
 	.action-button {
 		transition:
+			width 200ms cubic-bezier(0.23, 1, 0.32, 1),
 			color 150ms ease,
 			background-color 150ms ease,
 			border-color 150ms ease,
+			opacity 150ms ease,
 			transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.action-button[data-challenge='true'] {
+		opacity: 0;
+	}
+
+	@media (max-width: 639.98px) {
+		.action-button[data-challenge='true'] {
+			width: 300px;
+			margin-inline: auto;
+		}
 	}
 
 	.back-button {
@@ -1105,7 +1120,10 @@
 		transform: scale(0.9);
 	}
 
+	/* Turnstile draws a bright 1px frame around the widget. Clip it so the
+	   challenge reads as part of the form instead of a separate card. */
 	.challenge-layer {
+		clip-path: inset(2px);
 		transition:
 			opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
 			transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
@@ -1169,6 +1187,15 @@
 			transition:
 				opacity 120ms ease,
 				color 120ms ease;
+		}
+
+		.action-button {
+			transition:
+				color 120ms ease,
+				background-color 120ms ease,
+				border-color 120ms ease,
+				opacity 120ms ease,
+				transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
 		}
 
 		.action-icon {

@@ -25,8 +25,17 @@ declare global {
 					action?: string;
 					theme?: 'light' | 'dark' | 'auto';
 					size?: 'normal' | 'compact' | 'flexible';
+					appearance?: 'always' | 'execute' | 'interaction-only';
+					execution?: 'render' | 'execute';
+					callback?: (token: string) => void;
+					'error-callback'?: () => void;
+					'expired-callback'?: () => void;
+					'timeout-callback'?: () => void;
+					'before-interactive-callback'?: () => void;
+					'after-interactive-callback'?: () => void;
 				}
-			) => string;
+			) => string | undefined;
+			execute: (widgetId?: string) => void;
 			reset: (widgetId?: string) => void;
 			remove: (widgetId: string) => void;
 		};

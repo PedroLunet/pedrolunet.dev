@@ -3,7 +3,6 @@
 	import { deserialize } from '$app/forms';
 	import { cubicIn, quintOut } from 'svelte/easing';
 	import { ArrowLeft, ArrowRight, X } from '@lucide/svelte';
-	import { Spark } from 'loadsv';
 	import gsap from 'gsap';
 
 	import SEO from '$lib/components/seo.svelte';
@@ -40,6 +39,7 @@
 	let successEl = $state<HTMLHeadingElement>();
 	let questionEl = $state<HTMLHeadingElement>();
 	let fieldEl = $state<HTMLDivElement>();
+	let checkingEl = $state<HTMLHeadingElement>();
 
 	let morphing = false;
 	let stepDirection: 1 | -1 = 1;
@@ -48,10 +48,13 @@
 	let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
 	// Turnstile
-	let turnstileContainer = $state<HTMLDivElement>();
-	let turnstileReady = $state(false);
 	let turnstileToken = $state('');
 	let widgetId: string | undefined;
+	let turnstileLoader: Promise<void> | null = null;
+	let widgetReady: Promise<void> | null = null;
+	let widgetResolve: (() => void) | null = null;
+	let widgetReject: ((error: Error) => void) | null = null;
+	let widgetFailed = false;
 	let verificationResolve: ((token: string) => void) | null = null;
 	let verificationReject: ((error: Error) => void) | null = null;
 	let verificationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -60,7 +63,7 @@
 		status === 'sent'
 			? 'Message sent.'
 			: status === 'sending'
-				? 'Sending message.'
+				? 'Checking.'
 				: STEPS[step].prompt.replace('\n', ' ')
 	);
 
@@ -239,42 +242,161 @@
 		};
 	}
 
+	function loadTurnstile() {
+		if (typeof window === 'undefined' || window.turnstile) return Promise.resolve();
+		if (turnstileLoader) return turnstileLoader;
+
+		turnstileLoader = new Promise<void>((resolve, reject) => {
+			let timer: ReturnType<typeof setTimeout>;
+			const finish = () => {
+				clearTimeout(timer);
+				resolve();
+			};
+			const fail = () => {
+				clearTimeout(timer);
+				reject(new Error('verification unavailable'));
+			};
+			const existing = document.querySelector<HTMLScriptElement>(
+				'script[src^="https://challenges.cloudflare.com/turnstile"]'
+			);
+
+			timer = setTimeout(fail, 10_000);
+
+			if (existing) {
+				existing.addEventListener('load', finish, { once: true });
+				existing.addEventListener('error', fail, { once: true });
+				return;
+			}
+
+			const script = document.createElement('script');
+			script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+			script.async = true;
+			script.defer = true;
+			script.addEventListener('load', finish, { once: true });
+			script.addEventListener('error', fail, { once: true });
+			document.head.appendChild(script);
+		}).catch((error) => {
+			turnstileLoader = null;
+			throw error;
+		});
+
+		return turnstileLoader;
+	}
+
+	function widgetReadyPromise() {
+		if (widgetId !== undefined) return Promise.resolve();
+		if (widgetFailed) return Promise.reject(new Error('verification unavailable'));
+
+		if (!widgetReady) {
+			widgetReady = new Promise<void>((resolve, reject) => {
+				widgetResolve = resolve;
+				widgetReject = reject;
+			});
+		}
+
+		return widgetReady;
+	}
+
+	function clearWidgetReady() {
+		widgetReady = null;
+		widgetResolve = null;
+		widgetReject = null;
+	}
+
+	// The widget mounts inside the checking step, so the verification surface is
+	// part of the flow rather than a floating badge.
+	function turnstileWidget(node: HTMLDivElement) {
+		let disposed = false;
+		let cleanup: (() => void) | undefined;
+		widgetFailed = false;
+
+		void loadTurnstile()
+			.then(() => {
+				if (disposed || !node.isConnected || !window.turnstile) {
+					throw new Error('verification unavailable');
+				}
+
+				const id = window.turnstile.render(node, {
+					sitekey: TURNSTILE_SITEKEY,
+					action: 'contact',
+					theme: document.documentElement.classList.contains('light') ? 'light' : 'dark',
+					size: 'flexible',
+					execution: 'execute',
+					appearance: 'interaction-only',
+					callback: onTurnstileToken,
+					'error-callback': failVerification,
+					'expired-callback': () => {
+						turnstileToken = '';
+					}
+				});
+
+				if (id === undefined) throw new Error('verification unavailable');
+
+				widgetId = id;
+				widgetResolve?.();
+				clearWidgetReady();
+
+				cleanup = () => {
+					window.turnstile?.remove(id);
+					if (widgetId === id) widgetId = undefined;
+					turnstileToken = '';
+				};
+			})
+			.catch(() => {
+				widgetFailed = true;
+				widgetReject?.(new Error('verification unavailable'));
+				clearWidgetReady();
+			});
+
+		return {
+			destroy() {
+				disposed = true;
+				cleanup?.();
+			}
+		};
+	}
+
+	function animateOut(
+		question: HTMLElement | undefined,
+		field: HTMLElement | undefined,
+		direction: 1 | -1
+	) {
+		if (prefersReducedMotion() || !question || !field) return Promise.resolve();
+
+		return new Promise<void>((resolve) => {
+			gsap
+				.timeline({ onComplete: resolve })
+				.to(
+					question.querySelectorAll('[data-word]'),
+					{
+						yPercent: -110 * direction,
+						duration: 0.28,
+						stagger: 0.02,
+						ease: 'power2.in',
+						overwrite: true
+					},
+					0
+				)
+				.to(
+					field,
+					{
+						opacity: 0,
+						y: -8 * direction,
+						duration: 0.22,
+						ease: 'power2.in',
+						overwrite: true
+					},
+					0
+				);
+		});
+	}
+
 	async function stepTo(next: Step, direction: 1 | -1) {
 		if (morphing) return;
 		morphing = true;
 		stepDirection = direction;
 
-		const question = questionEl;
-		const field = fieldEl;
-
-		if (question && field && !prefersReducedMotion()) {
-			await new Promise<void>((resolve) => {
-				gsap
-					.timeline({ onComplete: resolve })
-					.to(
-						question.querySelectorAll('[data-word]'),
-						{
-							yPercent: -110 * direction,
-							duration: 0.28,
-							stagger: 0.02,
-							ease: 'power2.in',
-							overwrite: true
-						},
-						0
-					)
-					.to(
-						field,
-						{
-							opacity: 0,
-							y: -8 * direction,
-							duration: 0.22,
-							ease: 'power2.in',
-							overwrite: true
-						},
-						0
-					);
-			});
-		}
+		await animateOut(questionEl, fieldEl, direction);
 
 		step = next;
 		error = '';
@@ -316,10 +438,18 @@
 	}
 
 	async function send() {
-		if (status !== 'idle' || !validateAll()) return;
+		if (status !== 'idle' || morphing || !validateAll()) return;
+
+		morphing = true;
+		await animateOut(questionEl, fieldEl, 1);
 
 		status = 'sending';
 		error = '';
+		await tick();
+		morphing = false;
+		checkingEl?.focus();
+
+		const started = performance.now();
 
 		let token: string;
 		try {
@@ -330,6 +460,12 @@
 			resetVerification();
 			void focusStep(2);
 			return;
+		}
+
+		// Let "Checking." settle before the receipt lands.
+		const remaining = 800 - (performance.now() - started);
+		if (remaining > 0) {
+			await new Promise((resolve) => setTimeout(resolve, remaining));
 		}
 
 		try {
@@ -347,37 +483,7 @@
 			const result = deserialize(await response.text());
 
 			if (result.type === 'success') {
-				const question = questionEl;
-				const field = fieldEl;
-
-				if (question && field && !prefersReducedMotion()) {
-					await new Promise<void>((resolve) => {
-						gsap
-							.timeline({ onComplete: resolve })
-							.to(
-								question.querySelectorAll('[data-word]'),
-								{
-									yPercent: -110,
-									duration: 0.26,
-									stagger: 0.02,
-									ease: 'power2.in',
-									overwrite: true
-								},
-								0
-							)
-							.to(
-								field,
-								{
-									opacity: 0,
-									y: -8,
-									duration: 0.22,
-									ease: 'power2.in',
-									overwrite: true
-								},
-								0
-							);
-					});
-				}
+				await animateOut(checkingEl, fieldEl, 1);
 
 				status = 'sent';
 				await tick();
@@ -427,14 +533,10 @@
 		flowOpen = false;
 		clearTimeout(openTimer);
 
-		clearTimeout(verificationTimer);
-		verificationResolve = null;
-		verificationReject = null;
+		failVerification();
+		widgetReject?.(new Error('verification unavailable'));
+		clearWidgetReady();
 		turnstileToken = '';
-		if (widgetId !== undefined) {
-			window.turnstile?.remove(widgetId);
-			widgetId = undefined;
-		}
 
 		clearTimeout(closeTimer);
 		closeTimer = setTimeout(
@@ -487,17 +589,30 @@
 		verificationReject = null;
 	}
 
-	function ensureToken(): Promise<string> {
-		if (turnstileToken) return Promise.resolve(turnstileToken);
+	async function ensureToken(): Promise<string> {
+		if (turnstileToken) return turnstileToken;
 
-		if (!turnstileReady || widgetId === undefined || !window.turnstile) {
-			return Promise.reject(new Error('verification unavailable'));
+		let renderTimer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			await Promise.race([
+				widgetReadyPromise(),
+				new Promise<never>((_, reject) => {
+					renderTimer = setTimeout(() => reject(new Error('verification unavailable')), 10_000);
+				})
+			]);
+		} finally {
+			clearTimeout(renderTimer);
+		}
+
+		if (turnstileToken) return turnstileToken;
+		if (widgetId === undefined || !window.turnstile) {
+			throw new Error('verification unavailable');
 		}
 
 		return new Promise((resolve, reject) => {
 			verificationResolve = resolve;
 			verificationReject = reject;
-			verificationTimer = setTimeout(failVerification, 20_000);
+			verificationTimer = setTimeout(failVerification, 90_000);
 			window.turnstile?.execute(widgetId);
 		});
 	}
@@ -507,6 +622,7 @@
 		verificationResolve = null;
 		verificationReject = null;
 		turnstileToken = '';
+		clearWidgetReady();
 		if (widgetId !== undefined) window.turnstile?.reset(widgetId);
 	}
 
@@ -543,51 +659,16 @@
 		};
 	});
 
-	// The widget lives beside the last step and executes only on send. With
-	// `interaction-only` it stays out of sight unless Cloudflare needs a tap.
-	$effect(() => {
-		if (!flowOpen || step !== 2 || status === 'sent') return;
-		if (!turnstileReady || !turnstileContainer || widgetId !== undefined) return;
-
-		widgetId = window.turnstile?.render(turnstileContainer, {
-			sitekey: TURNSTILE_SITEKEY,
-			action: 'contact',
-			theme: document.documentElement.classList.contains('light') ? 'light' : 'dark',
-			size: 'flexible',
-			execution: 'execute',
-			appearance: 'interaction-only',
-			callback: onTurnstileToken,
-			'error-callback': failVerification,
-			'expired-callback': () => {
-				turnstileToken = '';
-			}
-		});
-	});
-
 	onMount(() => {
-		let disposed = false;
-		const markReady = () => {
-			if (!disposed) turnstileReady = true;
-		};
-
-		if (window.turnstile) {
-			markReady();
-		} else {
-			const script = document.createElement('script');
-			script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-			script.async = true;
-			script.defer = true;
-			script.addEventListener('load', markReady);
-			document.head.appendChild(script);
-		}
+		void loadTurnstile().catch(() => {});
 
 		return () => {
-			disposed = true;
 			clearTimeout(openTimer);
 			clearTimeout(closeTimer);
 			clearTimeout(verificationTimer);
 			verificationResolve = null;
 			verificationReject = null;
+			clearWidgetReady();
 			if (widgetId !== undefined) {
 				window.turnstile?.remove(widgetId);
 				widgetId = undefined;
@@ -703,7 +784,7 @@
 					id="flow-label"
 					class="text-[10px] font-bold tracking-widest text-text-secondary uppercase"
 				>
-					{status === 'sent' ? 'Message sent' : 'New message'}
+					{status === 'sent' ? 'Message sent' : status === 'sending' ? 'Checking' : 'New message'}
 				</span>
 
 				<button
@@ -747,6 +828,28 @@
 								Back to contact
 							</button>
 						</div>
+					{:else if status === 'sending'}
+						<div>
+							<h2
+								class="question text-text outline-none"
+								bind:this={checkingEl}
+								tabindex="-1"
+								use:kinetic
+							>
+								{@render wordLines(['Checking.'])}
+							</h2>
+
+							<div class="mt-6 w-full" bind:this={fieldEl} use:fieldIn>
+								<div class="relative flex h-24 w-full items-center justify-center">
+									<div use:turnstileWidget class="flex w-full justify-center"></div>
+									<span class="field-line check-line absolute inset-x-0 bottom-0 h-px bg-accent"
+									></span>
+								</div>
+
+								<div class="mt-2 min-h-5"></div>
+								<div class="mt-4 h-11"></div>
+							</div>
+						</div>
 					{:else}
 						{#key step}
 							<div>
@@ -775,8 +878,7 @@
 												aria-describedby={error ? 'step-error' : undefined}
 												oninput={() => (error = '')}
 												onkeydown={handleKeydown}
-												disabled={status === 'sending'}
-												class="absolute inset-x-0 bottom-0 w-full rounded-none border-0 bg-transparent px-0 py-3 text-2xl font-light tracking-tight text-text caret-accent outline-none focus:ring-0 disabled:opacity-50 md:text-3xl"
+												class="absolute inset-x-0 bottom-0 w-full rounded-none border-0 bg-transparent px-0 py-3 text-2xl font-light tracking-tight text-text caret-accent outline-none focus:ring-0 md:text-3xl"
 											/>
 										{:else if step === 1}
 											<textarea
@@ -790,8 +892,7 @@
 												aria-describedby={error ? 'step-error' : undefined}
 												oninput={() => (error = '')}
 												onkeydown={handleKeydown}
-												disabled={status === 'sending'}
-												class="h-full w-full resize-none overflow-y-auto overscroll-contain rounded-none border-0 bg-transparent px-0 py-3 text-xl leading-relaxed font-light tracking-tight text-text caret-accent outline-none focus:ring-0 disabled:opacity-50 md:text-2xl"
+												class="h-full w-full resize-none overflow-y-auto overscroll-contain rounded-none border-0 bg-transparent px-0 py-3 text-xl leading-relaxed font-light tracking-tight text-text caret-accent outline-none focus:ring-0 md:text-2xl"
 											></textarea>
 										{:else}
 											<input
@@ -808,8 +909,7 @@
 												aria-describedby={error ? 'step-error' : undefined}
 												oninput={() => (error = '')}
 												onkeydown={handleKeydown}
-												disabled={status === 'sending'}
-												class="absolute inset-x-0 bottom-0 w-full rounded-none border-0 bg-transparent px-0 py-3 text-2xl font-light tracking-tight text-text caret-accent outline-none focus:ring-0 disabled:opacity-50 md:text-3xl"
+												class="absolute inset-x-0 bottom-0 w-full rounded-none border-0 bg-transparent px-0 py-3 text-2xl font-light tracking-tight text-text caret-accent outline-none focus:ring-0 md:text-3xl"
 											/>
 										{/if}
 
@@ -827,7 +927,7 @@
 									</div>
 
 									<div class="mt-4 flex items-center">
-										{#if step > 0 && status === 'idle'}
+										{#if step > 0}
 											<button
 												type="button"
 												onclick={goBack}
@@ -842,20 +942,13 @@
 											type="button"
 											onclick={advance}
 											aria-label={STEPS[step].action}
-											aria-disabled={status === 'sending'}
-											class="group ml-auto flex h-11 cursor-pointer items-center gap-3 border border-text/20 px-4 text-[10px] font-bold tracking-widest text-text uppercase transition-colors hover:border-accent hover:bg-accent hover:text-accent-fg focus-visible:border-accent aria-disabled:cursor-wait aria-disabled:opacity-50"
+											class="group ml-auto flex h-11 cursor-pointer items-center gap-3 border border-text/20 px-4 text-[10px] font-bold tracking-widest text-text uppercase transition-colors hover:border-accent hover:bg-accent hover:text-accent-fg focus-visible:border-accent"
 										>
-											<span>
-												{status === 'sending' ? 'Sending' : STEPS[step].action}
-											</span>
-											{#if status === 'sending'}
-												<Spark size={14} />
-											{:else}
-												<ArrowRight
-													size={14}
-													class="transition-transform duration-200 group-hover:translate-x-0.5"
-												/>
-											{/if}
+											<span>{STEPS[step].action}</span>
+											<ArrowRight
+												size={14}
+												class="transition-transform duration-200 group-hover:translate-x-0.5"
+											/>
 										</button>
 									</div>
 								</div>
@@ -864,16 +957,6 @@
 					{/if}
 				</div>
 			</div>
-		</div>
-
-		<div class="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
-			<div
-				bind:this={turnstileContainer}
-				class="pointer-events-auto empty:hidden {step === 2 && status !== 'sent'
-					? 'opacity-100'
-					: 'h-0 overflow-hidden opacity-0'}"
-				aria-hidden={step !== 2 || status === 'sent'}
-			></div>
 		</div>
 	</div>
 {/if}
@@ -925,6 +1008,20 @@
 		transform-origin: left;
 	}
 
+	.check-line {
+		animation: check-line 1.2s ease-in-out infinite;
+	}
+
+	@keyframes check-line {
+		0%,
+		100% {
+			opacity: 0.25;
+		}
+		50% {
+			opacity: 1;
+		}
+	}
+
 	@keyframes rise {
 		from {
 			opacity: 0;
@@ -951,6 +1048,10 @@
 		.landing-copy,
 		.landing-footer {
 			animation: fade-in 160ms ease both;
+		}
+
+		.check-line {
+			animation: none;
 		}
 	}
 </style>

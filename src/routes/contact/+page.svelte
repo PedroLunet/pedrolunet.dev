@@ -739,9 +739,7 @@
 			</div>
 		</div>
 
-		<footer
-			class="landing-footer flex flex-wrap items-center justify-center gap-x-8 gap-y-2 border-t border-text/10 pt-4"
-		>
+		<footer class="landing-footer flex flex-wrap items-center justify-center gap-x-8 gap-y-2 pt-4">
 			<a
 				href="mailto:{EMAIL}"
 				class="text-xs font-light text-text-secondary transition-colors hover:text-accent"
@@ -763,6 +761,14 @@
 					rel="noopener noreferrer"
 					class="text-[10px] font-bold tracking-widest uppercase transition-colors hover:text-accent"
 					>GitHub</a
+				>
+				<a
+					href="https://x.com/jplunet"
+					target="_blank"
+					rel="noopener noreferrer"
+					aria-label="X, @jplunet"
+					class="text-[10px] font-bold tracking-widest uppercase transition-colors hover:text-accent"
+					>X</a
 				>
 			</div>
 		</footer>

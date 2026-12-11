@@ -916,28 +916,27 @@
 										{/if}
 									</div>
 
-									<div class="mt-4 flex items-center">
+									<div class="relative mt-4 flex items-center">
 										{#if step > 0}
 											<button
 												type="button"
 												onclick={goBack}
 												aria-label="Back"
 												inert={status === 'sending'}
-												class="-ml-2 flex h-11 w-11 cursor-pointer items-center justify-center text-text-secondary transition-[opacity,transform] duration-150 hover:text-text focus-visible:text-accent active:scale-95"
-												class:pointer-events-none={status === 'sending'}
-												class:opacity-0={status === 'sending'}
+												data-collapsed={status === 'sending'}
+												class="back-button flex h-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden text-text-secondary hover:text-text focus-visible:text-accent active:scale-95"
 											>
 												<ArrowLeft size={16} />
 											</button>
 										{/if}
 
-										<div class="relative ml-auto flex h-11 items-center">
+										<div class="ml-auto flex h-11 min-w-0 flex-1 items-center sm:flex-none">
 											<button
 												type="button"
 												onclick={advance}
 												aria-label={status === 'sending' ? 'Sending' : STEPS[step].action}
 												aria-disabled={status === 'sending'}
-												class="action-button group flex h-11 cursor-pointer items-center justify-between gap-3 border border-text/20 px-4 text-[10px] font-bold tracking-widest text-text uppercase hover:border-accent hover:bg-accent hover:text-accent-fg focus-visible:border-accent aria-disabled:cursor-wait aria-disabled:border-accent aria-disabled:bg-accent aria-disabled:text-accent-fg"
+												class="action-button group flex h-11 w-full cursor-pointer items-center justify-between gap-3 border border-text/20 px-4 text-[10px] font-bold tracking-widest text-text uppercase hover:border-accent hover:bg-accent hover:text-accent-fg focus-visible:border-accent aria-disabled:cursor-wait aria-disabled:border-accent aria-disabled:bg-accent aria-disabled:text-accent-fg sm:w-auto"
 											>
 												<span class="action-labels">
 													<span
@@ -960,20 +959,23 @@
 														/>
 													</span>
 													<span class="action-icon" data-hidden={status !== 'sending'}>
-														<Spark size={14} />
+														<Spark
+															size={14}
+															playState={status === 'sending' ? 'running' : 'paused'}
+														/>
 													</span>
 												</span>
 											</button>
-
-											{#if status === 'sending'}
-												<div
-													class="challenge-layer absolute right-0 bottom-0 z-10 flex w-[300px] max-w-[calc(100vw-3rem)] justify-end"
-													data-hidden={!challengeVisible}
-												>
-													<div use:turnstileWidget class="flex w-full justify-end"></div>
-												</div>
-											{/if}
 										</div>
+
+										{#if status === 'sending'}
+											<div
+												class="challenge-layer absolute inset-x-0 bottom-0 z-10 flex origin-bottom justify-center sm:right-0 sm:left-auto sm:w-[300px] sm:origin-bottom-right"
+												data-hidden={!challengeVisible}
+											>
+												<div use:turnstileWidget class="flex w-full justify-end"></div>
+											</div>
+										{/if}
 									</div>
 								</div>
 							</div>
@@ -1040,6 +1042,26 @@
 			transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
 	}
 
+	.back-button {
+		width: 2.75rem;
+		margin-right: 0.5rem;
+		margin-left: -0.5rem;
+		transition:
+			width 200ms cubic-bezier(0.23, 1, 0.32, 1),
+			margin 200ms cubic-bezier(0.23, 1, 0.32, 1),
+			opacity 150ms ease,
+			color 150ms ease,
+			transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.back-button[data-collapsed='true'] {
+		width: 0;
+		margin-right: 0;
+		margin-left: 0;
+		opacity: 0;
+		pointer-events: none;
+	}
+
 	.action-button:active:not([aria-disabled='true']) {
 		transform: scale(0.98);
 	}
@@ -1084,7 +1106,6 @@
 	}
 
 	.challenge-layer {
-		transform-origin: bottom right;
 		transition:
 			opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
 			transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
@@ -1142,6 +1163,12 @@
 		.action-label[data-hidden='true'],
 		.action-label:first-child[data-hidden='true'] {
 			transform: none;
+		}
+
+		.back-button {
+			transition:
+				opacity 120ms ease,
+				color 120ms ease;
 		}
 
 		.action-icon {
